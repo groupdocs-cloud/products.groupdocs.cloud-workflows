@@ -276,7 +276,7 @@ jobs:
             --content-dir "content/english/$SLOT" \
             --output-dir "translated-content/$SLOT" \
             --max-files "$MAX_FILES" \
-            --requests-per-minute "1200" \
+            --requests-per-minute "$REQUESTS_PER_MINUTE" \
             --target-language "$LANGUAGES" \
             >> translated.txt 2>> run.log &
           TRANSLATE_PID=$!
@@ -309,6 +309,13 @@ jobs:
           LANGUAGES: ${{ needs.plan.outputs.languages }}
           MAX_FILES: ${{ inputs.max-files || '100000' }}
           ENVIRONMENT: ${{ inputs.environment || 'production' }}
+          # EXPERIMENT: the rate brake off, so the controller's read of endpoint
+          # latency is the only thing deciding depth. The bucket bounds the rate
+          # of calls and the controller the depth of files, and at 1200 against
+          # some 110 calls a page the bucket was what a raised level ran into
+          # first - which would have made the depth this run settles at a fact
+          # about that number rather than about the endpoint. Restore "1200".
+          REQUESTS_PER_MINUTE: "99999"
           # EXPERIMENT, second leg: still one slot, but the level free to climb.
           # Run 158 pinned it at 1 and measured 5.4 pages an hour with the
           # endpoint idle at 10 calls a minute; run 156 reached 111.5 over four
