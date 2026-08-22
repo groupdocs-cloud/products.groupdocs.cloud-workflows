@@ -309,12 +309,17 @@ jobs:
           LANGUAGES: ${{ needs.plan.outputs.languages }}
           MAX_FILES: ${{ inputs.max-files || '100000' }}
           ENVIRONMENT: ${{ inputs.environment || 'production' }}
-          # EXPERIMENT: one page at a time, so the only parallelism left is the
-          # one inside a page - its frontmatter chunks and its two halves going
-          # to the endpoint together. At 1 the controller's law is inert by
-          # design, which is the point: this measures what chunk parallelism is
-          # worth on its own, with nothing else moving. Restore "128" to end it.
-          TRANSLAGENT_MAX_CONCURRENCY: "1"
+          # EXPERIMENT, second leg: still one slot, but the level free to climb.
+          # Run 158 pinned it at 1 and measured 5.4 pages an hour with the
+          # endpoint idle at 10 calls a minute; run 156 reached 111.5 over four
+          # slots. This asks how much of that one process takes on its own.
+          #
+          # 2048 is a ceiling the climb is unlikely to reach. --requests-per-minute
+          # is 1200 and a page costs some 110 calls, so the bucket throttles well
+          # before the level does - and throttling arrives as latency, which is
+          # the signal the controller backs off on. The depth it settles at, and
+          # whether it sawtooths against error cuts, is the measurement.
+          TRANSLAGENT_MAX_CONCURRENCY: "2048"
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
           TRANSLATION_MODEL: ${{ secrets.TRANSLATION_MODEL || 'professionalize-gpt-oss' }}
