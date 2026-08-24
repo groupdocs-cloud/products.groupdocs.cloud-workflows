@@ -93,18 +93,23 @@ jobs:
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import json, os
           cfg = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "effective.json")))
-          langs = set(cfg["languages"]) - {cfg["defaultcontentlanguage"]}
-          # Impressions per locale, Search Console 2026-05-23..2026-08-18.
+          # The site states its own ranking: languages.yaml weights each
+          # locale by Search Console demand and Hugo hands the weights back
+          # here, so this workflow keeps no copy of the order to drift from.
+          default = cfg["defaultcontentlanguage"]
+          ranked = [name for name, spec in
+                    sorted(cfg["languages"].items(),
+                           key=lambda kv: (kv[1].get("weight") or 0, kv[0]))
+                    if name != default]
           # The walk is page-major, so the language list is a multiplier on
           # every page rather than a prefix a budget truncates: all of it is
-          # paid for each page reached. These nine carry 95.2% of the locale
-          # demand between them, and the nine below them - zh he ar vi ko el
-          # tr th da, 4.8% - would double what a page costs to reach. They are
-          # not dropped, they are queued: name them in `languages` to run them,
-          # and move one up here when its demand earns the multiplier.
-          ranked = "ru es pt id fr it fa ja de".split()
-          order = [l for l in ranked if l in langs] or sorted(langs)
-          print("list=" + ",".join(order))
+          # paid for each page reached. The first nine carry 95.2% of locale
+          # demand between them, and the nine below them, 4.8%, would double
+          # what a page costs to reach. They are not dropped, they are queued:
+          # name them in `languages` to run them, and reweight a locale in the
+          # site config when its demand earns the multiplier.
+          TARGETS = 9
+          print("list=" + ",".join(ranked[:TARGETS]))
           PY
 
       # Four slots a run, not a sliver of every product: a share shorter than
@@ -480,7 +485,10 @@ jobs:
           set -euo pipefail
           CFG=$(hugo config --source site --format json)
           DEFAULT=$(printf '%s' "$CFG" | jq -r '.defaultcontentlanguage')
-          LANGS=$(printf '%s' "$CFG" | jq -r '.languages | keys[]' | grep -vx "$DEFAULT" | sort)
+          # Columns follow the site's own ranking, most demand first, for the
+          # same reason the targets do: languages.yaml carries the weights and
+          # this workflow states no order of its own.
+          LANGS=$(printf '%s' "$CFG" | jq -r '.languages | to_entries | sort_by(.value.weight) | map(.key)[]' | grep -vx "$DEFAULT")
 
           declare -A total
           grand=0
