@@ -77,7 +77,12 @@ jobs:
     # RUNS_ON at repository or environment level to move builds onto a bigger
     # or self-hosted runner. Unset, it stays on ubuntu-latest.
     runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
-    environment: ${{ inputs.environment }}
+    # url is the effective config's own baseURL, resolved in the first step
+    # below - so the run's GitHub UI links straight to what it published
+    # instead of naming only the environment.
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.baseurl.outputs.url }}
     env:
       NODE_ENV: ${{ inputs.environment }}
       HUGO_ENVIRONMENT: ${{ inputs.environment }}
@@ -150,6 +155,25 @@ jobs:
           hugo version
           hugo deploy --help >/dev/null 2>&1 \
             || { echo "::error::installed Hugo has no deploy support"; exit 1; }
+
+      # baseURL is a property of the environment, not of the slice, so this
+      # runs once here rather than waiting on the segment-scoped config later
+      # steps resolve. The job's own `environment:` block above reads this
+      # step's output, which is why the id is `baseurl`.
+      - name: Resolve the deployment URL
+        id: baseurl
+        run: |
+          set -euo pipefail
+          URL=$(hugo config --environment=${{ inputs.environment }} --format json \
+            | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{
+                const base = JSON.parse(d).baseurl || "";
+                process.stdout.write(base.replace(/\/$/, ""))
+              })')
+          if [ -z "$URL" ]; then
+            echo "::error::the effective config has no baseURL for environment ${{ inputs.environment }}"
+            exit 1
+          fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
 
       # Empty segments means the whole site: every segment defined at the
       # checked-out commit, resolved here into the same comma-separated shape
