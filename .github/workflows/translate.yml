@@ -455,3 +455,81 @@ jobs:
             echo "::error::every deploy dispatch failed"
             exit 1
           fi
+
+      # Hugo states the site's language roster and the build resolves it the
+      # same way, so the table's columns cannot drift from what actually ships.
+      - name: Install Hugo
+        if: always()
+        uses: peaceiris/actions-hugo@v3
+        with:
+          extended: true
+
+      # What the run leaves to do. Per product and language it is one count
+      # minus another - the English pages under content/english/<product>,
+      # less the .<lang>.md files under translated-content/<product> - so
+      # nothing here pairs a page with its translation. Counted from
+      # origin/master, which every slot has pushed to by the time this runs.
+      # A reporting step must never fail a translation run.
+      - name: Summarize the translation backlog
+        if: always()
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          git -C site fetch -q origin master || true
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import collections, json, re, subprocess
+
+          def git(*args):
+              return subprocess.run(["git", "-C", "site", *args], check=True,
+                                    capture_output=True, text=True).stdout.splitlines()
+
+          # A language with nothing translated yet carries the largest backlog
+          # of all, so the columns come from the roster rather than from the
+          # files present, which would drop its column exactly then.
+          cfg = json.loads(subprocess.run(
+              ["hugo", "config", "--source", "site", "--format", "json"],
+              capture_output=True, text=True, check=True).stdout)
+          langs = sorted(set(cfg["languages"]) - {cfg["defaultcontentlanguage"]})
+
+          # A product is a directory at the root of the English content; a
+          # loose file sitting there is not one.
+          products = sorted(p.split("/")[2] for p in
+                            git("ls-tree", "-d", "--name-only", "origin/master",
+                                "content/english/"))
+          known = set(products)
+
+          LANG = re.compile(r"^[a-z]{2}(?:-[a-z]+)?$")
+          source = collections.Counter()
+          done = collections.defaultdict(collections.Counter)
+
+          for path in git("ls-tree", "-r", "--name-only", "origin/master",
+                          "content/english/", "translated-content/"):
+              if not path.endswith(".md"):
+                  continue
+              parts = path.split("/")
+              # A product's own root page translates to
+              # translated-content/<product>/_index.<lang>.md, one segment
+              # shorter than its source, so the two sides are matched apart.
+              if parts[0] == "content" and len(parts) >= 4 and parts[2] in known:
+                  source[parts[2]] += 1
+              elif parts[0] == "translated-content" and len(parts) >= 3 and parts[1] in known:
+                  name = parts[-1].split(".")
+                  if len(name) >= 3 and LANG.match(name[-2]):
+                      done[parts[1]][name[-2]] += 1
+
+          def missing(product, lang):
+              return max(0, source[product] - done[product][lang])
+
+          out = ["## Missing translations by product and language", ""]
+          head = ["Product", "en"] + langs
+          out.append("| " + " | ".join(head) + " |")
+          out.append("| :--- |" + " ---: |" * (len(head) - 1))
+          for product in products:
+              out.append("| " + " | ".join([product, str(source[product])] +
+                         [str(missing(product, l)) for l in langs]) + " |")
+          out.append("| " + " | ".join(["**Total**", f"**{sum(source.values())}**"] +
+                     [f"**{sum(missing(p, l) for p in products)}**" for l in langs]) + " |")
+          out += ["", "`en` is the total English pages; each language column is "
+                      "how many of them have no translation yet."]
+          print("\n".join(out))
+          PY
