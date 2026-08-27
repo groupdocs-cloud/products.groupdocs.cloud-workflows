@@ -230,6 +230,11 @@ jobs:
         with:
           repository: groupdocs-cloud/products.groupdocs.cloud
           token: ${{ steps.site-token.outputs.token }}
+          # Leave no credential behind. checkout stores one in a config file
+          # reached through an includeIf entry, and the Authorization header it
+          # sets there outranks any credential in the remote URL — so the push
+          # below would go out as this read-only token however it is addressed.
+          persist-credentials: false
           path: site
           # Full history: translagent judges freshness by last-commit times,
           # and pairs a translation with the English of the commit that wrote
@@ -391,9 +396,6 @@ jobs:
             echo "::error::the push token is empty; the mint step did not produce one"
             exit 1
           fi
-          # checkout left its own token in an Authorization header, which wins
-          # over any credential in the remote URL. That one is the expired one.
-          git config --local --unset-all http.https://github.com/.extraheader || true
           git remote set-url origin \
             "https://x-access-token:${TOKEN}@github.com/groupdocs-cloud/products.groupdocs.cloud.git"
           for attempt in 1 2 3 4 5 6; do
