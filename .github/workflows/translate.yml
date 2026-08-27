@@ -56,11 +56,25 @@ jobs:
       base: ${{ steps.base.outputs.sha }}
 
     steps:
+      # An installation token for the one repository a run touches, minted per
+      # job and revoked when that job ends. A PAT carries its owner's whole
+      # reach for as long as it exists, which is more than any step here needs
+      # and outlives every one of them.
+      - name: Mint a site token
+        id: site-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets._GITHUB_APP_CLIENT_ID }}
+          private-key: ${{ secrets._GITHUB_APP_PRIVATE_KEY }}
+          owner: groupdocs-cloud
+          repositories: products.groupdocs.cloud
+          permission-contents: read
+
       - name: Checkout site
         uses: actions/checkout@v7
         with:
           repository: groupdocs-cloud/products.groupdocs.cloud
-          token: ${{ secrets.REPO_TOKEN }}
+          token: ${{ steps.site-token.outputs.token }}
           path: site
           # Only the tree and the config are read here; history is what the
           # translating jobs need.
@@ -201,17 +215,29 @@ jobs:
         slot: ${{ fromJSON(needs.plan.outputs.slots) }}
 
     steps:
+      - name: Mint a site token
+        id: site-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets._GITHUB_APP_CLIENT_ID }}
+          private-key: ${{ secrets._GITHUB_APP_PRIVATE_KEY }}
+          owner: groupdocs-cloud
+          repositories: products.groupdocs.cloud
+          permission-contents: write
+
       - name: Checkout site
         uses: actions/checkout@v7
         with:
           repository: groupdocs-cloud/products.groupdocs.cloud
-          token: ${{ secrets.REPO_TOKEN }}
+          token: ${{ steps.site-token.outputs.token }}
           path: site
           # Full history: translagent judges freshness by last-commit times,
           # and pairs a translation with the English of the commit that wrote
           # it to decide what it can keep.
           fetch-depth: 0
 
+      # Still the PAT: the image lives in another organization, so an
+      # installation token scoped to the site repository cannot read it.
       - name: Log in to GHCR
         uses: docker/login-action@v4
         with:
@@ -385,11 +411,21 @@ jobs:
     timeout-minutes: 15
 
     steps:
+      - name: Mint a site token
+        id: site-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets._GITHUB_APP_CLIENT_ID }}
+          private-key: ${{ secrets._GITHUB_APP_PRIVATE_KEY }}
+          owner: groupdocs-cloud
+          repositories: products.groupdocs.cloud
+          permission-contents: read
+
       - name: Checkout site
         uses: actions/checkout@v7
         with:
           repository: groupdocs-cloud/products.groupdocs.cloud
-          token: ${{ secrets.REPO_TOKEN }}
+          token: ${{ steps.site-token.outputs.token }}
           path: site
           fetch-depth: 0
 
