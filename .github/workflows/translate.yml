@@ -223,7 +223,7 @@ jobs:
           private-key: ${{ secrets._GITHUB_APP_PRIVATE_KEY }}
           owner: groupdocs-cloud
           repositories: products.groupdocs.cloud
-          permission-contents: write
+          permission-contents: read
 
       - name: Checkout site
         uses: actions/checkout@v7
@@ -387,6 +387,10 @@ jobs:
         env:
           TOKEN: ${{ steps.push-token.outputs.token }}
         run: |
+          if [ -z "${TOKEN:-}" ]; then
+            echo "::error::the push token is empty; the mint step did not produce one"
+            exit 1
+          fi
           # checkout left its own token in an Authorization header, which wins
           # over any credential in the remote URL. That one is the expired one.
           git config --local --unset-all http.https://github.com/.extraheader || true
