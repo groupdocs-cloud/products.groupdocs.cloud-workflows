@@ -3,7 +3,7 @@ run-name: "Translate ${{ inputs.products || 'every product' }} → ${{ inputs.la
 
 on:
   schedule:
-    - cron: "25 * * * *"
+    - cron: "52 * * * *"
   workflow_dispatch:
     inputs:
       products:
