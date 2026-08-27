@@ -64,7 +64,7 @@ jobs:
         id: site-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets._GITHUB_APP_CLIENT_ID }}
+          client-id: ${{ secrets._GITHUB_APP_CLIENT_ID }}
           private-key: ${{ secrets._GITHUB_APP_PRIVATE_KEY }}
           owner: groupdocs-cloud
           repositories: products.groupdocs.cloud
@@ -219,7 +219,7 @@ jobs:
         id: site-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets._GITHUB_APP_CLIENT_ID }}
+          client-id: ${{ secrets._GITHUB_APP_CLIENT_ID }}
           private-key: ${{ secrets._GITHUB_APP_PRIVATE_KEY }}
           owner: groupdocs-cloud
           repositories: products.groupdocs.cloud
@@ -415,7 +415,7 @@ jobs:
         id: site-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets._GITHUB_APP_CLIENT_ID }}
+          client-id: ${{ secrets._GITHUB_APP_CLIENT_ID }}
           private-key: ${{ secrets._GITHUB_APP_PRIVATE_KEY }}
           owner: groupdocs-cloud
           repositories: products.groupdocs.cloud
