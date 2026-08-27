@@ -362,6 +362,21 @@ jobs:
             exit 1
           fi
 
+      # An installation token lives an hour, and a slot routinely outlives one:
+      # a 42-minute budget plus the image pull and the push has run to 63
+      # minutes, which failed here with the checkout's token already expired.
+      # The push gets its own, minted after the translating is over.
+      - name: Mint a push token
+        id: push-token
+        if: always()
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets._GITHUB_APP_CLIENT_ID }}
+          private-key: ${{ secrets._GITHUB_APP_PRIVATE_KEY }}
+          owner: groupdocs-cloud
+          repositories: products.groupdocs.cloud
+          permission-contents: write
+
       # Runs even when the job times out mid-run: batches of 10 are already
       # committed locally and must not be lost. Slots write disjoint subtrees,
       # so a rebase onto a sibling's push never conflicts — it only has to be
@@ -369,7 +384,14 @@ jobs:
       - name: Push translations
         if: always()
         working-directory: site
+        env:
+          TOKEN: ${{ steps.push-token.outputs.token }}
         run: |
+          # checkout left its own token in an Authorization header, which wins
+          # over any credential in the remote URL. That one is the expired one.
+          git config --local --unset-all http.https://github.com/.extraheader || true
+          git remote set-url origin \
+            "https://x-access-token:${TOKEN}@github.com/groupdocs-cloud/products.groupdocs.cloud.git"
           for attempt in 1 2 3 4 5 6; do
             git pull --rebase -q origin master && git push -q origin HEAD:master && exit 0
             sleep $(( attempt * 5 ))
