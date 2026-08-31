@@ -24,7 +24,12 @@ on:
       budget-minutes:
         description: "Minutes of translating before a slot stops itself and pushes"
         required: false
-        default: "42"
+        default: "280"
+        type: string
+      slots:
+        description: "How many subtrees to translate side by side"
+        required: false
+        default: "8"
         type: string
       environment:
         description: "Reporting environment (test rows are auto-purged nightly)"
@@ -33,7 +38,12 @@ on:
         type: string
 
 # One run at a time: an hourly schedule against a run that may spend its whole
-# budget would otherwise overlap itself.
+# budget would otherwise overlap itself. The gate is also what closes the idle
+# gap, now that a budget outlasts the hour between ticks. At 42 minutes a run
+# finished before the next tick and the runner then sat empty until it came -
+# 47.3% of the wall clock over 2026-08-28..31 had no run at all. At 280 the
+# next tick always lands mid-run and queues behind it, so the group holds one
+# running and one pending and the fleet is translating continuously.
 concurrency:
   group: translate
   cancel-in-progress: false
@@ -126,35 +136,43 @@ jobs:
           print("list=" + ",".join(ranked[:TARGETS]))
           PY
 
-      # Four slots a run, not a sliver of every product: a share shorter than
-      # the pages it opens ends with whatever was in flight abandoned, and the
-      # run spends itself re-walking skip prefixes.
+      # Slots follow the pending work, not the demand ranking. Demand chose
+      # them until 2026-08-31 and the ranking had gone stale against the
+      # corpus: viewer/android held a hardcoded slot in every run on the
+      # strength of being 26% of impressions, and was by then translated into
+      # all nine languages, so a quarter of every run pulled a container,
+      # found nothing to do and exited in five seconds. classification, one
+      # page, did the same whenever the tail rotation reached it. Run 297
+      # spent two of its four slots that way.
       #
-      # What fills the four follows the demand, and demand inside a product is
-      # as lopsided as demand between products. Impressions per subtree,
-      # Search Console 2026-05-23..2026-08-18: viewer/android alone is 26% of
-      # everything the site is shown for, more than the whole of conversion's
-      # largest platform, so it holds a slot of its own in every run. Two
-      # slots rotate by run number through the platforms of conversion and
-      # viewer, the two products that carry 92% of impressions between them,
-      # and the fourth rotates through every other product. Three quarters of
-      # a run therefore lands on that 92%, against half of it when the slots
-      # were whole products.
+      # Counting is what keeps that from recurring: a subtree with nothing
+      # pending cannot be picked, so the list retires each one as it
+      # completes without anybody editing this file. The count is exact
+      # rather than sampled - the plan job already has the tree checked out,
+      # and one walk of each side is milliseconds against the minutes a
+      # wasted slot costs.
       #
-      # Nothing starves: each rotation advances a slot per run, so a platform
-      # comes up within a day and a tail product within a fortnight.
+      # A cap of three quarters keeps one product from taking every slot.
+      # conversion is 94.7% of what is left (192,278 pairs of 203,121), so an
+      # uncapped ranking would aim the whole fleet at it and leave viewer -
+      # 3% of the backlog and the most-viewed product on the site - waiting
+      # for all of it. The cap finishes viewer within days while conversion
+      # still gets the bulk of the run.
       - name: Choose the slots
         id: slots
         env:
           PRODUCTS_INPUT: ${{ inputs.products || '' }}
+          LANGUAGES: ${{ steps.languages.outputs.list }}
+          SLOT_COUNT: ${{ inputs.slots || '8' }}
         run: |
           set -euo pipefail
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
-          import json, os, pathlib, sys
+          import json, math, os, pathlib, sys
 
           ROOT = pathlib.Path("site/content/english")
-          RUN = int(os.environ.get("GITHUB_RUN_NUMBER", "0"))
-          ANCHOR = "viewer/android"
+          OUT = pathlib.Path("site/translated-content")
+          LANGS = [l for l in os.environ["LANGUAGES"].split(",") if l]
+          WANT = max(1, int(os.environ["SLOT_COUNT"]))
 
           def ladder(parent, ranked, skip=()):
               """The children of `parent` in demand order, then the rest, so a
@@ -166,27 +184,65 @@ jobs:
               here = [n for n in here if n not in skip]
               return [n for n in ranked if n in here] + [n for n in here if n not in ranked]
 
-          def turn(names):
-              return [names[RUN % len(names)]] if names else []
+          def pending(sub):
+              """(page, language) pairs of `sub` that have no translation yet."""
+              src = ROOT / sub
+              if not src.is_dir():
+                  return 0
+              out = OUT / sub
+              have = set()
+              if out.is_dir():
+                  for f in out.rglob("*.md"):
+                      have.add(str(f.relative_to(out)))
+              n = 0
+              for f in src.rglob("*.md"):
+                  rel = f.relative_to(src)
+                  stem = rel.name[:-3]
+                  for lang in LANGS:
+                      if str(rel.parent / f"{stem}.{lang}.md") not in have:
+                          n += 1
+              return n
 
           requested = [p.strip() for p in os.environ["PRODUCTS_INPUT"].split(",") if p.strip()]
           if requested:
               slots = requested
           else:
-              conversion = ladder("conversion", "net curl php android python go ruby java nodejs".split())
-              viewer = ladder("viewer", "net php curl python java nodejs go".split(), skip={"android"})
-              rest = ladder(".", "parser metadata translation signature editor merger rewriter"
-                                 " comparison assembly annotation watermark classification total".split(),
-                            skip={"conversion", "viewer"})
-              slots = [ANCHOR]
-              slots += [f"conversion/{n}" for n in turn(conversion)]
-              slots += [f"viewer/{n}" for n in turn(viewer)]
-              slots += turn(rest)
+              candidates = [f"conversion/{n}" for n in
+                            ladder("conversion", "net curl php android python go ruby java nodejs".split())]
+              candidates += [f"viewer/{n}" for n in
+                             ladder("viewer", "net php curl python java nodejs go android".split())]
+              candidates += ladder(".", "parser metadata translation signature editor merger rewriter"
+                                        " comparison assembly annotation watermark classification total".split(),
+                                   skip={"conversion", "viewer"})
+
+              live = [(s, pending(s)) for s in candidates]
+              live = [(s, n) for s, n in live if n > 0]
+              live.sort(key=lambda t: -t[1])
+              for s, n in live:
+                  print(f"pending {n:>7} {s}", file=sys.stderr)
+
+              cap = math.ceil(WANT * 0.75)
+              taken = {}
+              slots = []
+              for s, n in live:
+                  if len(slots) >= WANT:
+                      break
+                  product = s.split("/")[0]
+                  if taken.get(product, 0) >= cap:
+                      continue
+                  taken[product] = taken.get(product, 0) + 1
+                  slots.append(s)
+
+              if not slots:
+                  print("every subtree is fully translated; nothing to do", file=sys.stderr)
 
           slots = [s for s in slots if (ROOT / s).is_dir()]
-          if not slots:
+          # A named path that does not exist is a mistake in the dispatch and
+          # fails the run; nothing pending is the corpus being finished, and
+          # the translate job skips on the empty list rather than failing.
+          if requested and not slots:
               raise SystemExit("::error::no slot to translate: none of the named paths exists")
-          print("slots: " + " ".join(slots), file=sys.stderr)
+          print("slots: " + (" ".join(slots) or "(nothing pending)"), file=sys.stderr)
           print("list=" + json.dumps(slots))
           PY
 
@@ -207,10 +263,11 @@ jobs:
   translate:
     name: ${{ matrix.slot }}
     needs: plan
+    if: needs.plan.outputs.slots != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 12
       matrix:
         slot: ${{ fromJSON(needs.plan.outputs.slots) }}
 
@@ -272,6 +329,14 @@ jobs:
       - name: Translate
         run: |
           set -u
+          # The budget is one term of a sum that must stay under the job's
+          # 360-minute ceiling, and the whole sum has to fit, not just its
+          # likely value: budget 280 + drain 30 (bounded below) + the roughly
+          # 16 that the image pull, checkout and push measure together = 326,
+          # leaving 34 in hand. A run that exceeds 360 is killed where it
+          # stands and never pushes, losing every page the slot committed
+          # locally - which is why the budget is not simply the largest number
+          # that usually works.
           STOP=$(( $(date +%s) + BUDGET_MINUTES * 60 ))
 
           if [ ! -d "site/content/english/$SLOT" ]; then
@@ -313,13 +378,27 @@ jobs:
           # stop. The budget is soft: the signal stops the run admitting new
           # pages and it then drains the ones already in flight, which is
           # minutes of endpoint time it would otherwise throw away. The stop
-          # timeout is what must not cut that short, so it is an hour rather
-          # than the grace period a kill would give.
-          trap 'docker stop -t 3600 "$CONTAINER_NAME" >/dev/null 2>&1 || true' INT TERM
+          # timeout is what must not cut that short.
+          #
+          # It is half an hour and no longer an hour, because the budget it
+          # sits behind grew. An hour was free at a 42-minute budget - the two
+          # together came nowhere near the job's 360-minute ceiling. Behind a
+          # 280-minute budget it is not free: a drain permitted to run the
+          # full hour reaches 356 before the push, and a job the runner kills
+          # at 360 never runs Push at all, so everything the slot committed
+          # locally is lost. `if: always()` does not save it - that covers
+          # cancellation and a failed step, not the runner's own timeout.
+          #
+          # Half an hour is measured rather than picked: run 297 drained in
+          # 8.5 minutes (viewer/net) and 16.2 (conversion/java), so this is
+          # about twice the worst seen. A drain that genuinely overruns it
+          # loses the pages still in flight and keeps every batch already
+          # committed, which is the cheaper of the two failures.
+          trap 'docker stop -t 1800 "$CONTAINER_NAME" >/dev/null 2>&1 || true' INT TERM
           while kill -0 "$TRANSLATE_PID" 2>/dev/null; do
             if [ "$(date +%s)" -ge "$STOP" ]; then
               echo "budget spent: $SLOT stops admitting pages and drains what it has"
-              docker stop -t 3600 "$CONTAINER_NAME" >/dev/null 2>&1 || true
+              docker stop -t 1800 "$CONTAINER_NAME" >/dev/null 2>&1 || true
               break
             fi
             sleep 5
@@ -334,7 +413,7 @@ jobs:
           fi
         env:
           SLOT: ${{ matrix.slot }}
-          BUDGET_MINUTES: ${{ inputs.budget-minutes || '42' }}
+          BUDGET_MINUTES: ${{ inputs.budget-minutes || '280' }}
           LANGUAGES: ${{ needs.plan.outputs.languages }}
           MAX_FILES: ${{ inputs.max-files || '100000' }}
           ENVIRONMENT: ${{ inputs.environment || 'production' }}
@@ -398,7 +477,11 @@ jobs:
           fi
           git remote set-url origin \
             "https://x-access-token:${TOKEN}@github.com/groupdocs-cloud/products.groupdocs.cloud.git"
-          for attempt in 1 2 3 4 5 6; do
+          # The slots share a budget, so they finish together and push
+          # together; every one of them rebases onto whatever the others
+          # landed first. The attempts are sized to the width of the matrix,
+          # which is why raising `slots` raises this too.
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
             git pull --rebase -q origin master && git push -q origin HEAD:master && exit 0
             sleep $(( attempt * 5 ))
           done
