@@ -1,9 +1,10 @@
 name: Translate
 run-name: "Translate ${{ inputs.products || 'every product' }} → ${{ inputs.languages || 'every language' }}"
 
+# The hourly schedule is off since 2026-09-02: the gpt-oss gateway was
+# overloaded and the key is now capped at 200 concurrent requests, so the run
+# does not restart until a budget for the key is agreed. Dispatch by hand only.
 on:
-  schedule:
-    - cron: "52 * * * *"
   workflow_dispatch:
     inputs:
       products:
