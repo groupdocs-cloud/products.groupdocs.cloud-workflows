@@ -459,6 +459,14 @@ jobs:
       # on, not one to find out about a month later. The table is built first
       # and rendered after, because a counter incremented inside a pipeline is
       # lost with the subshell it ran in.
+      #
+      # Every slice also builds and uploads the shared static assets
+      # (/contrib, /scss, /css, /js, images), which no slice path covers, so
+      # without this a changed stylesheet or library stays stale on the CDN
+      # for the full max-age. They are read from what was just built rather
+      # than listed by hand: a top-level directory holding no page or sitemap
+      # is purged as a wildcard, and a top-level file that is not a page,
+      # sitemap or robots.txt is purged by name. Pages stay with the slice.
       - name: Invalidate cache
         env:
           API_ENDPOINT: ${{ secrets.CACHE_INVALIDATION_API_ENDPOINT }}
@@ -471,6 +479,28 @@ jobs:
           BASE_URL=$(node -e '
             const base = require(`${process.env.RUNNER_TEMP}/effective.json`).baseurl;
             process.stdout.write(base.replace(/\/$/, ""))')
+
+          PATHS="$RUNNER_TEMP/purge-paths.txt"
+          # Without nullglob an empty public/ would yield a literal `*`,
+          # which would purge the entire site as `/*`.
+          shopt -s nullglob
+          {
+            cat "$RUNNER_TEMP/slice-paths.txt"
+            for entry in public/*; do
+              name=$(basename "$entry")
+              if [ -d "$entry" ]; then
+                if [ -z "$(find "$entry" -type f \( -name '*.html' -o -name '*.xml' \) -print -quit)" ]; then
+                  echo "/$name/*"
+                fi
+              else
+                case "$name" in
+                  *.html|*.xml|*.txt) ;;
+                  *) echo "/$name" ;;
+                esac
+              fi
+            done
+          } | awk 'NF && !seen[$0]++' > "$PATHS"
+          echo "Purging $(wc -l < "$PATHS") paths: $(wc -l < "$RUNNER_TEMP/slice-paths.txt") from the slice, the rest static assets."
 
           TABLE="$RUNNER_TEMP/purge.md"
           : > "$TABLE"
@@ -492,7 +522,7 @@ jobs:
                   echo "::error::cache purge failed for $url (HTTP $code)"
                   failed=$((failed + 1)) ;;
             esac
-          done < "$RUNNER_TEMP/slice-paths.txt"
+          done < "$PATHS"
 
           {
             echo "## Cache invalidation"
