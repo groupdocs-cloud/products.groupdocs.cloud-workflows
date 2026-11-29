@@ -140,15 +140,15 @@ jobs:
 
       - run: npm install --no-audit --no-fund
 
-      # `hugo deploy` ships only in the with_deploy builds; the common setup
-      # actions install plain extended, and the deploy then fails after the
+      # `hugo deploy` ships only in the withdeploy builds; the common setup
+      # actions install the plain build, and the deploy then fails after the
       # whole build has run. Assert it up front instead.
       #
-      # Hugo renamed these assets from `hugo_extended_withdeploy_*` to
-      # `hugo_extended_with_deploy_*`. The asset is picked from the release's
-      # own asset list, matching either spelling, so a rename fails with a
-      # clear error listing what the release does ship.
-      - name: Install Hugo (extended, with_deploy)
+      # Hugo folded "extended" into every build and renamed the deploy asset
+      # from `hugo_extended_withdeploy_*` to `hugo_withdeploy_*`. The asset is
+      # picked from the release's own asset list, accepting either name, so a
+      # further rename fails with an error listing what the release ships.
+      - name: Install Hugo (withdeploy)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -157,10 +157,10 @@ jobs:
             https://api.github.com/repos/gohugoio/hugo/releases/latest > "$RUNNER_TEMP/hugo-release.json"
           read -r VERSION DEB URL < <(node -e '
             const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
-            const re = /^hugo_extended_with_?deploy_.+_linux-amd64\.deb$/
+            const re = /^hugo_(extended_)?withdeploy_.+_linux-amd64\.deb$/
             const a = r.assets.find(a => re.test(a.name))
             if (!a) {
-              console.error(`::error::no extended+deploy linux-amd64 .deb in ${r.tag_name}; assets: ${r.assets.map(a => a.name).join(", ")}`)
+              console.error(`::error::no withdeploy linux-amd64 .deb in ${r.tag_name}; assets: ${r.assets.map(a => a.name).join(", ")}`)
               process.exit(1)
             }
             console.log(r.tag_name.replace(/^v/, ""), a.name, a.browser_download_url)
