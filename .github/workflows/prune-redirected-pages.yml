@@ -75,26 +75,38 @@ jobs:
           print("BUCKET=" + urlparse(cfg["deployment"]["targets"][0]["url"]).netloc)
           PY
 
-      # Both rule shapes the file carries: the generated capture-group form
-      # (one rule, English + 18 locale prefixes) and the historical literal
-      # form (one rule, one path, prefix included when it has one).
+      # Every rule names its URLs literally, in one of two shapes: the
+      # generated form, whose optional locale group covers English and the 18
+      # locale prefixes, and the historical form, one rule per path with its
+      # prefix included. A generated rule may group several retired slugs as
+      # (?:a|b|c) under one parent; each alternative is one URL, and \. is a
+      # literal dot. Anything else regex-shaped names no enumerable URL and
+      # is left alone.
       - name: Read the rules from the redirect file
         run: |
           python3 - "$RUNNER_TEMP" <<'PY'
-          import re, sys
+          import itertools, re, sys
           tmp = sys.argv[1]
           locales = "ar da de el es fa fr he id it ja ko pt ru th tr vi zh".split()
-          grouped = re.compile(r'^rewrite \^\(/\(\?:[a-z|]+\)\)\?(/[^$]+)\$\s')
+          grouped = re.compile(r'^rewrite \^\(/\(\?:[a-z|]+\)\)\?(/\S+)\$\s')
           literal = re.compile(r'^rewrite \^(/[^$()]+)\$\s')
+          def expand(pattern):
+              parts = re.split(r'\(\?:([^()]*)\)', pattern)
+              choices = [[p] if i % 2 == 0 else p.split('|') for i, p in enumerate(parts)]
+              for combo in itertools.product(*choices):
+                  path = ''.join(combo)
+                  if re.search(r'[()\[\]*+?^$|]', path.replace('\\.', '')):
+                      continue
+                  yield path.replace('\\.', '.')
           paths, first_generated = [], None
           for line in open("site/products.groupdocs.cloud.redirects.txt"):
               m = grouped.match(line)
               if m:
-                  p = m.group(1)
-                  if first_generated is None:
-                      first_generated = p
-                  paths.append(p)
-                  paths.extend(f"/{l}{p}" for l in locales)
+                  for p in expand(m.group(1)):
+                      if first_generated is None:
+                          first_generated = p
+                      paths.append(p)
+                      paths.extend(f"/{l}{p}" for l in locales)
                   continue
               m = literal.match(line)
               if m:
