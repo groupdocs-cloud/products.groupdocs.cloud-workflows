@@ -140,17 +140,33 @@ jobs:
 
       - run: npm install --no-audit --no-fund
 
-      # `hugo deploy` ships only in the withdeploy builds; the common setup
+      # `hugo deploy` ships only in the with_deploy builds; the common setup
       # actions install plain extended, and the deploy then fails after the
       # whole build has run. Assert it up front instead.
-      - name: Install Hugo (extended, withdeploy)
+      #
+      # Hugo renamed these assets from `hugo_extended_withdeploy_*` to
+      # `hugo_extended_with_deploy_*`. The asset is picked from the release's
+      # own asset list, matching either spelling, so a rename fails with a
+      # clear error listing what the release does ship.
+      - name: Install Hugo (extended, with_deploy)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          VERSION=$(curl -fsSL https://api.github.com/repos/gohugoio/hugo/releases/latest \
-            | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>process.stdout.write(JSON.parse(d).tag_name.replace(/^v/,"")))')
-          DEB="hugo_extended_withdeploy_${VERSION}_linux-amd64.deb"
-          curl -fsSL -o "$RUNNER_TEMP/$DEB" \
-            "https://github.com/gohugoio/hugo/releases/download/v${VERSION}/${DEB}"
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/gohugoio/hugo/releases/latest > "$RUNNER_TEMP/hugo-release.json"
+          read -r VERSION DEB URL < <(node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
+            const re = /^hugo_extended_with_?deploy_.+_linux-amd64\.deb$/
+            const a = r.assets.find(a => re.test(a.name))
+            if (!a) {
+              console.error(`::error::no extended+deploy linux-amd64 .deb in ${r.tag_name}; assets: ${r.assets.map(a => a.name).join(", ")}`)
+              process.exit(1)
+            }
+            console.log(r.tag_name.replace(/^v/, ""), a.name, a.browser_download_url)
+          ' "$RUNNER_TEMP/hugo-release.json")
+          echo "Installing $DEB (Hugo $VERSION)"
+          curl -fsSL -o "$RUNNER_TEMP/$DEB" "$URL"
           sudo dpkg -i "$RUNNER_TEMP/$DEB"
           hugo version
           hugo deploy --help >/dev/null 2>&1 \
