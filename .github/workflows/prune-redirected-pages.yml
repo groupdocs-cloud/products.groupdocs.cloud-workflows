@@ -11,7 +11,7 @@ name: Prune redirected pages
 
 on:
   schedule:
-    - cron: "33 19 * * *"
+    - cron: "33 * * * *"
   workflow_dispatch:
     inputs:
       max_deletes:
