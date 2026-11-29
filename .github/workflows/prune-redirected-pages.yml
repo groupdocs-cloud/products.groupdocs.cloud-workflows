@@ -23,6 +23,13 @@ on:
         type: environment
         default: production
 
+# One prune at a time, whoever starts it - the schedule, a manual dispatch or
+# a re-trigger. A second run waits for the first instead of working through
+# the same candidate list beside it and loading the bucket and the site twice.
+concurrency:
+  group: prune-redirected-pages
+  cancel-in-progress: false
+
 jobs:
   prune:
     runs-on: ubuntu-latest
