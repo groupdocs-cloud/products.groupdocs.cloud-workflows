@@ -172,6 +172,32 @@ jobs:
           hugo deploy --help >/dev/null 2>&1 \
             || { echo "::error::installed Hugo has no deploy support"; exit 1; }
 
+      # The theme compiles its SCSS with `toCSS`. Hugo dropped the built-in
+      # LibSass along with the separate extended build, so the stylesheet now
+      # needs Dart Sass on PATH, or every page fails to render. The `sass`
+      # binary from the release tarball is the one Hugo talks to.
+      - name: Install Dart Sass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/sass/dart-sass/releases/latest > "$RUNNER_TEMP/sass-release.json"
+          read -r TGZ URL < <(node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
+            const a = r.assets.find(a => /^dart-sass-.+-linux-x64\.tar\.gz$/.test(a.name))
+            if (!a) {
+              console.error(`::error::no linux-x64 tarball in dart-sass ${r.tag_name}; assets: ${r.assets.map(a => a.name).join(", ")}`)
+              process.exit(1)
+            }
+            console.log(a.name, a.browser_download_url)
+          ' "$RUNNER_TEMP/sass-release.json")
+          echo "Installing $TGZ"
+          curl -fsSL -o "$RUNNER_TEMP/$TGZ" "$URL"
+          tar -xzf "$RUNNER_TEMP/$TGZ" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/dart-sass" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/dart-sass/sass" --version
+
       # baseURL is a property of the environment, not of the slice, so this
       # runs once here rather than waiting on the segment-scoped config later
       # steps resolve. The job's own `environment:` block above reads this
